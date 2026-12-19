@@ -7,6 +7,9 @@ public sealed class GhostOverlayContext : ApplicationContext
     private const int HOTKEY_TOGGLE_ID = 1;
     private const int HOTKEY_RESTORE_ALL_ID = 2;
     private const int HOTKEY_CLIP_ID = 3;
+    private const int HOTKEY_CLIP_LOCK_ID = 4;
+    private const int HOTKEY_GHOST_OPACITY_UP_ID = 5;
+    private const int HOTKEY_GHOST_OPACITY_DOWN_ID = 6;
 
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
@@ -14,6 +17,9 @@ public sealed class GhostOverlayContext : ApplicationContext
 
     private const int VK_C = 0x43;
     private const int VK_G = 0x47;
+    private const int VK_L = 0x4C;
+    private const int VK_UP = 0x26;
+    private const int VK_DOWN = 0x28;
     private const int VK_ESCAPE = 0x1B;
     private const int WM_HOTKEY = 0x0312;
 
@@ -23,6 +29,7 @@ public sealed class GhostOverlayContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly List<ClipOverlayForm> _clips = new();
     private bool _isSelectingRegion;
+    private bool _clipsClickThrough;
 
     public GhostOverlayContext()
     {
@@ -39,8 +46,17 @@ public sealed class GhostOverlayContext : ApplicationContext
         menu.Items.Add("アクティブ窓をゴースト切替 (Ctrl+Alt+G)", null, (_, _) =>
             _manager.ToggleGhostForegroundWindow()
         );
+        menu.Items.Add("ゴースト透明度を上げる (Ctrl+Alt+↑)", null, (_, _) =>
+            _manager.AdjustGhostOpacity(25)
+        );
+        menu.Items.Add("ゴースト透明度を下げる (Ctrl+Alt+↓)", null, (_, _) =>
+            _manager.AdjustGhostOpacity(-25)
+        );
         menu.Items.Add("画面の一部をクリップ (Ctrl+Alt+C)", null, (_, _) =>
             StartRegionClip()
+        );
+        menu.Items.Add("クリップのクリック透過切替 (Ctrl+Alt+L)", null, (_, _) =>
+            ToggleClipsClickThrough()
         );
         menu.Items.Add("すべて解除 (Ctrl+Alt+Esc)", null, (_, _) => RestoreAll());
         menu.Items.Add(new ToolStripSeparator());
@@ -97,6 +113,42 @@ public sealed class GhostOverlayContext : ApplicationContext
             failedKeys.Add($"Ctrl+Alt+C (Win32Error={Marshal.GetLastWin32Error()})");
         }
 
+        if (
+            !RegisterHotKey(
+                _hotkeyWindow.Handle,
+                HOTKEY_CLIP_LOCK_ID,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                VK_L
+            )
+        )
+        {
+            failedKeys.Add($"Ctrl+Alt+L (Win32Error={Marshal.GetLastWin32Error()})");
+        }
+
+        if (
+            !RegisterHotKey(
+                _hotkeyWindow.Handle,
+                HOTKEY_GHOST_OPACITY_UP_ID,
+                MOD_CONTROL | MOD_ALT,
+                VK_UP
+            )
+        )
+        {
+            failedKeys.Add($"Ctrl+Alt+Up (Win32Error={Marshal.GetLastWin32Error()})");
+        }
+
+        if (
+            !RegisterHotKey(
+                _hotkeyWindow.Handle,
+                HOTKEY_GHOST_OPACITY_DOWN_ID,
+                MOD_CONTROL | MOD_ALT,
+                VK_DOWN
+            )
+        )
+        {
+            failedKeys.Add($"Ctrl+Alt+Down (Win32Error={Marshal.GetLastWin32Error()})");
+        }
+
         if (failedKeys.Count > 0)
         {
             string message =
@@ -123,6 +175,15 @@ public sealed class GhostOverlayContext : ApplicationContext
                 break;
             case HOTKEY_CLIP_ID:
                 StartRegionClip();
+                break;
+            case HOTKEY_CLIP_LOCK_ID:
+                ToggleClipsClickThrough();
+                break;
+            case HOTKEY_GHOST_OPACITY_UP_ID:
+                _manager.AdjustGhostOpacity(25);
+                break;
+            case HOTKEY_GHOST_OPACITY_DOWN_ID:
+                _manager.AdjustGhostOpacity(-25);
                 break;
         }
     }
@@ -162,10 +223,23 @@ public sealed class GhostOverlayContext : ApplicationContext
             };
             _clips.Add(clipForm);
             clipForm.Show();
+            if (_clipsClickThrough)
+            {
+                clipForm.SetClickThrough(true);
+            }
         }
         finally
         {
             _isSelectingRegion = false;
+        }
+    }
+
+    private void ToggleClipsClickThrough()
+    {
+        _clipsClickThrough = !_clipsClickThrough;
+        foreach (var clip in _clips)
+        {
+            clip.SetClickThrough(_clipsClickThrough);
         }
     }
 
@@ -211,6 +285,9 @@ public sealed class GhostOverlayContext : ApplicationContext
         UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_TOGGLE_ID);
         UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_RESTORE_ALL_ID);
         UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_CLIP_ID);
+        UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_CLIP_LOCK_ID);
+        UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_GHOST_OPACITY_UP_ID);
+        UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_GHOST_OPACITY_DOWN_ID);
 
         RestoreAll();
 

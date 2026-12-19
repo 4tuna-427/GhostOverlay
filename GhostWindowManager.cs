@@ -14,6 +14,7 @@ public sealed class GhostWindowManager : IDisposable
     private const long WS_EX_LAYERED = 0x00080000;
     private const long WS_EX_TRANSPARENT = 0x00000020;
     private const long WS_EX_TOPMOST = 0x00000008;
+    private const uint LWA_ALPHA = 0x00000002;
 
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private static readonly IntPtr HWND_NOTOPMOST = new(-2);
@@ -48,6 +49,7 @@ public sealed class GhostWindowManager : IDisposable
     private int _dragOffsetY;
     private int _dragWidth;
     private int _dragHeight;
+    private byte _ghostAlpha = 255;
 
     public event Action<int>? CountChanged;
     public event Action<string, string, ToolTipIcon>? NotifyRequested;
@@ -182,7 +184,11 @@ public sealed class GhostWindowManager : IDisposable
         long newExStyle = originalExStyle | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(newExStyle));
 
-        if (wasLayered && hasLayeredAttr && layeredFlags != 0)
+        if (_ghostAlpha < 255)
+        {
+            SetLayeredWindowAttributes(hwnd, 0, _ghostAlpha, LWA_ALPHA);
+        }
+        else if (wasLayered && hasLayeredAttr && layeredFlags != 0)
         {
             SetLayeredWindowAttributes(hwnd, colorKey, alpha, layeredFlags);
         }
@@ -192,6 +198,20 @@ public sealed class GhostWindowManager : IDisposable
 
         CleanupClosedWindows();
         CountChanged?.Invoke(_snapshots.Count);
+    }
+
+    public void AdjustGhostOpacity(int delta)
+    {
+        _ghostAlpha = (byte)Math.Clamp(_ghostAlpha + delta, 51, 255);
+        CleanupClosedWindows();
+
+        foreach (var hwnd in _snapshots.Keys)
+        {
+            if (IsWindow(hwnd))
+            {
+                SetLayeredWindowAttributes(hwnd, 0, _ghostAlpha, LWA_ALPHA);
+            }
+        }
     }
 
     public void RestoreAndActivate(IntPtr hwnd)
