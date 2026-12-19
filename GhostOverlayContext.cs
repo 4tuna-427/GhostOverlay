@@ -6,11 +6,13 @@ public sealed class GhostOverlayContext : ApplicationContext
 {
     private const int HOTKEY_TOGGLE_ID = 1;
     private const int HOTKEY_RESTORE_ALL_ID = 2;
+    private const int HOTKEY_CLIP_ID = 3;
 
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
     private const uint MOD_NOREPEAT = 0x4000;
 
+    private const int VK_C = 0x43;
     private const int VK_G = 0x47;
     private const int VK_ESCAPE = 0x1B;
     private const int WM_HOTKEY = 0x0312;
@@ -19,6 +21,8 @@ public sealed class GhostOverlayContext : ApplicationContext
     private readonly HotkeyMessageWindow _hotkeyWindow;
     private readonly GhostWindowManager _manager;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly List<ClipOverlayForm> _clips = new();
+    private bool _isSelectingRegion;
 
     public GhostOverlayContext()
     {
@@ -35,7 +39,10 @@ public sealed class GhostOverlayContext : ApplicationContext
         menu.Items.Add("アクティブ窓をゴースト切替 (Ctrl+Alt+G)", null, (_, _) =>
             _manager.ToggleGhostForegroundWindow()
         );
-        menu.Items.Add("すべて解除 (Ctrl+Alt+Esc)", null, (_, _) => _manager.RestoreAll());
+        menu.Items.Add("画面の一部をクリップ (Ctrl+Alt+C)", null, (_, _) =>
+            StartRegionClip()
+        );
+        menu.Items.Add("すべて解除 (Ctrl+Alt+Esc)", null, (_, _) => RestoreAll());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("終了", null, (_, _) => ExitThread());
 
@@ -78,6 +85,18 @@ public sealed class GhostOverlayContext : ApplicationContext
             failedKeys.Add($"Ctrl+Alt+Esc (Win32Error={Marshal.GetLastWin32Error()})");
         }
 
+        if (
+            !RegisterHotKey(
+                _hotkeyWindow.Handle,
+                HOTKEY_CLIP_ID,
+                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                VK_C
+            )
+        )
+        {
+            failedKeys.Add($"Ctrl+Alt+C (Win32Error={Marshal.GetLastWin32Error()})");
+        }
+
         if (failedKeys.Count > 0)
         {
             string message =
@@ -100,8 +119,62 @@ public sealed class GhostOverlayContext : ApplicationContext
                 _manager.ToggleGhostForegroundWindow();
                 break;
             case HOTKEY_RESTORE_ALL_ID:
-                _manager.RestoreAll();
+                RestoreAll();
                 break;
+            case HOTKEY_CLIP_ID:
+                StartRegionClip();
+                break;
+        }
+    }
+
+    private void StartRegionClip()
+    {
+        if (_isSelectingRegion)
+        {
+            return;
+        }
+
+        _isSelectingRegion = true;
+        try
+        {
+            using var selector = new RegionSelectForm();
+            if (selector.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            // 選択オーバーレイが完全に消えてから画面をキャプチャする
+            Application.DoEvents();
+            Thread.Sleep(50);
+
+            var region = selector.SelectedRegion;
+            var bitmap = new Bitmap(region.Width, region.Height);
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.CopyFromScreen(region.Location, Point.Empty, region.Size);
+            }
+
+            var clipForm = new ClipOverlayForm(bitmap, region.Location);
+            clipForm.FormClosed += (_, _) =>
+            {
+                _clips.Remove(clipForm);
+                clipForm.Dispose();
+            };
+            _clips.Add(clipForm);
+            clipForm.Show();
+        }
+        finally
+        {
+            _isSelectingRegion = false;
+        }
+    }
+
+    private void RestoreAll()
+    {
+        _manager.RestoreAll();
+        foreach (var clip in _clips.ToArray())
+        {
+            clip.Close();
         }
     }
 
@@ -137,6 +210,9 @@ public sealed class GhostOverlayContext : ApplicationContext
     {
         UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_TOGGLE_ID);
         UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_RESTORE_ALL_ID);
+        UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_CLIP_ID);
+
+        RestoreAll();
 
         _manager.CountChanged -= OnCountChanged;
         _manager.NotifyRequested -= OnNotifyRequested;
